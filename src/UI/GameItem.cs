@@ -83,6 +83,8 @@ namespace Lumis.UI
         public HdrMod Mod { get; set; }
         public string HdrBlock { get; set; } = "";
         public string HdrInstalledName { get; set; } = "";
+        public HdrInstaller.Check HdrCheck { get; set; }         // result of the last game start (ReShade log)
+        public string HdrIssue { get; set; } = "";                // known problem on this PC (shown before installing)
         public string HdrStatus { get; private set; } = "";
         public Brush HdrBrush { get; private set; }
         public string HdrModText { get; private set; } = "";
@@ -137,11 +139,20 @@ namespace Lumis.UI
             switch (Hdr)
             {
                 case HdrState.Installed:
-                    HdrStatus = Loc.F("hdr_installed", HdrInstalledName); HdrBrush = Green; HdrPrimary = ""; HdrCanPrimary = false; HdrCanRemove = true; HdrCanPick = false; break;
+                    HdrStatus = Loc.F("hdr_installed", HdrInstalledName);
+                    HdrBrush = Green;
+                    switch (HdrCheck)
+                    {
+                        case HdrInstaller.Check.Active: HdrStatus += " · " + Loc.T("hdr_check_ok"); break;
+                        case HdrInstaller.Check.Pending: HdrStatus += " · " + Loc.T("hdr_check_pending"); break;
+                        case HdrInstaller.Check.NoSignal: HdrStatus += " · " + Loc.T("hdr_check_nosignal"); HdrBrush = Yellow; break;
+                        case HdrInstaller.Check.NotLoaded: HdrStatus += " · " + Loc.T("hdr_check_notloaded"); HdrBrush = Red; break;
+                    }
+                    HdrPrimary = ""; HdrCanPrimary = false; HdrCanRemove = true; HdrCanPick = false; break;
                 case HdrState.Foreign:
                     HdrStatus = Loc.F("hdr_foreign", HdrInstalledName); HdrBrush = Violet; HdrPrimary = ""; HdrCanPrimary = false; HdrCanRemove = false; HdrCanPick = false; break;
                 case HdrState.Ready:
-                    HdrStatus = Mod.Working ? Loc.T("hdr_ready") : Loc.T("hdr_ready_wip"); HdrBrush = Mod.Working ? Grey : Yellow;
+                    HdrStatus = Mod.Working ? Loc.T("hdr_ready") : Loc.T("hdr_ready_wip"); HdrBrush = Mod.Working && HdrIssue.Length == 0 ? Grey : Yellow;
                     HdrPrimary = Loc.T("btn_install_hdr"); HdrCanPrimary = true; HdrCanRemove = false; HdrCanPick = false; break;
                 case HdrState.Generic:
                     HdrStatus = Loc.F("hdr_generic", Mod.Generic); HdrBrush = Yellow; HdrPrimary = Loc.T("btn_try_hdr"); HdrCanPrimary = true; HdrCanRemove = false; HdrCanPick = false; break;
@@ -166,7 +177,7 @@ namespace Lumis.UI
             var others = OtherMods.Where(m => !(m == "OptiScaler" && Up != UpState.Ready && Up != UpState.Blocked) && !(m == "RenoDX" && (Hdr == HdrState.Foreign || Hdr == HdrState.Installed))).ToList();
             ModsText = others.Count == 0 ? "" : Loc.F("mods_found", string.Join(", ", others));
             HdrModText = Mod == null ? "" : (Mod.Generic.Length > 0 && Mod.Maintainer == "" ? Mod.Name : Loc.F("hdr_mod_by", Mod.Name, Mod.Maintainer.Length > 0 ? Mod.Maintainer : "RenoDX"));
-            HdrNote = Mod?.Note ?? "";
+            HdrNote = string.Join("\n\n", new[] { HdrIssue, Mod?.Note ?? "" }.Where(x => x.Length > 0));
             foreach (var p in new[] { nameof(UpStatus), nameof(UpBrush), nameof(UpPrimary), nameof(UpCanPrimary), nameof(UpCanRemove), nameof(UpShowFg), nameof(UpTip), nameof(UpHasWiki),
                                       nameof(HdrStatus), nameof(HdrBrush), nameof(HdrModText), nameof(HdrNote), nameof(HdrHasNote), nameof(HdrPrimary), nameof(HdrCanPrimary), nameof(HdrCanRemove), nameof(HdrCanPick), nameof(HdrHasPage), nameof(MetaText), nameof(Store),
                                       nameof(ModsText), nameof(HasMods), nameof(NativeHdrText), nameof(NativeHdrBrush), nameof(NativeHdrTip), nameof(HasNativeHdr) })

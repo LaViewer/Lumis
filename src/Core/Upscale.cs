@@ -51,6 +51,7 @@ namespace Lumis.Core
         public string ModFile { get; set; }
         public Dictionary<string, string> IniBefore { get; set; } = new Dictionary<string, string>();  // "file|section|key" -> previous value ("" = absent)
         public Dictionary<string, string> Settings { get; set; } = new Dictionary<string, string>();
+        public Dictionary<string, string> Renamed { get; set; } = new Dictionary<string, string>();    // game fixes: full path -> renamed full path (renamed back on removal)
     }
 
     public static class Manifests
@@ -415,6 +416,7 @@ namespace Lumis.Core
         {
             if (g.AntiCheat) return Loc.F("blk_anticheat", g.AntiCheatName);
             if (g.Online) return Loc.T("blk_online");
+            if (g.LockedStoreApp) return Loc.T("blk_store_locked");
             if (wiki?.Status == "broken") return Loc.T("blk_wiki_broken");
             if (g.Inputs.Count == 0 && (!g.Manual || g.ExeWithoutUpscaler)) return Loc.T("blk_no_input");
             if (g.Api == "DX9" || g.Api == "OpenGL") return Loc.F("blk_api", g.Api);

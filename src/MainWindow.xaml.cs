@@ -57,6 +57,7 @@ namespace Lumis
                 MaxButton.Content = WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
             };
             Loaded += async (s, e) => await Start();
+            Activated += OnWindowActivated;
         }
 
         // ================= Start =================
@@ -215,7 +216,7 @@ namespace Lumis
         class State
         {
             public UpState Up; public string UpVersion = "", UpLatest = "", UpBlock = "", Foreign = "", Fsr4 = "", WikiPage = "", WikiNotes = "", WikiStatus = ""; public bool? FrameGen;
-            public HdrState Hdr; public HdrMod Mod; public string HdrBlock = "", HdrName = "";
+            public HdrState Hdr; public HdrMod Mod; public string HdrBlock = "", HdrName = "", HdrIssue = ""; public HdrInstaller.Check HdrCheck;
             public List<string> Mods = new List<string>(); public GameInfoData Info;
         }
 
@@ -266,6 +267,8 @@ namespace Lumis
                 else if ((s.Mod = HdrInstaller.GenericFor(g)) != null) s.Hdr = HdrState.Generic;
                 else s.Hdr = HdrState.NoMod;
             }
+            if (s.Hdr == HdrState.Installed) s.HdrCheck = HdrInstaller.Verify(g);
+            if (s.Hdr == HdrState.Ready || s.Hdr == HdrState.Manual || s.Hdr == HdrState.Installed) s.HdrIssue = HdrInstaller.KnownIssue(g, s.Mod);
             try { s.Mods = ModScanner.Detect(g); } catch { }
             s.Info = GameInfo.Cached(g);
             return s;
@@ -281,7 +284,7 @@ namespace Lumis
                 i.Up = s.Up; i.UpVersion = s.UpVersion; i.UpLatest = s.UpLatest; i.UpBlock = s.UpBlock; i.UpForeignFile = s.Foreign; i.Fsr4Driver = s.Fsr4;
                 i.WikiPage = s.WikiPage; i.WikiNotes = s.WikiNotes; i.WikiStatus = s.WikiStatus;
                 if (s.FrameGen.HasValue) i.FrameGen = s.FrameGen.Value;
-                i.Hdr = s.Hdr; i.Mod = s.Mod; i.HdrBlock = s.HdrBlock; i.HdrInstalledName = s.HdrName;
+                i.Hdr = s.Hdr; i.Mod = s.Mod; i.HdrBlock = s.HdrBlock; i.HdrInstalledName = s.HdrName; i.HdrCheck = s.HdrCheck; i.HdrIssue = s.HdrIssue;
                 i.OtherMods = s.Mods;
                 if (s.Info != null) { i.NativeHdr = s.Info.Hdr; i.NativeHdrNotes = s.Info.HdrNotes; }
                 i.UpdateTexts();
@@ -514,18 +517,47 @@ namespace Lumis
             var i = ItemOf(sender); if (i == null || i.Mod == null) return;
             if (i.Hdr == HdrState.Generic && !await Ask(Loc.T("generic_title"), Loc.F("generic_text", i.Name, i.Mod.Generic), Loc.T("btn_try_hdr"), Loc.T("btn_cancel"))) return;
             if (!_display.HdrOn && !await Ask(Loc.T("hdr_off_title"), Loc.T("hdr_off_text"), Loc.T("btn_install_anyway"), Loc.T("btn_cancel"))) return;
+            if (!await AskKnownIssue(i)) return;
             await InstallHdr(i, null);
+        }
+
+        /// <summary>Says honestly before installing when the mod is known not to work on this PC.</summary>
+        async Task<bool> AskKnownIssue(GameItem i)
+        {
+            var issue = HdrInstaller.KnownIssue(i.Game, i.Mod);
+            return issue.Length == 0 || await Ask(Loc.T("hdr_issue_title"), issue, Loc.T("btn_install_anyway"), Loc.T("btn_cancel"));
         }
 
         async Task InstallHdr(GameItem i, string file)
         {
             var mod = i.Mod;
             await RunOnItem(i, async p => await HdrInstaller.Install(i.Game, mod, file, p), null);
-            if (Manifests.Read(i.Game, "hdr") != null)
+            var m = Manifests.Read(i.Game, "hdr");
+            if (m != null)
             {
                 var tip = Loc.F("ok_hdr_installed", i.Name);
+                if (m.Renamed.Count > 0) tip += "\n\n" + Loc.F("ok_hdr_fix", string.Join(", ", GameFixes.For(i.Game)));
                 if (!string.IsNullOrEmpty(mod?.Note)) tip += "\n\n" + Loc.F("ok_hdr_note", mod.Note);
+                tip += "\n\n" + Loc.T("ok_hdr_check_later");
                 await Ask(Loc.T("hdr_done_title"), tip, Loc.T("btn_ok"));
+            }
+        }
+
+        // After playing: when the user comes back to Lumis, check the last game start of every game with an HDR mod
+        DateTime _lastHdrCheck;
+        async void OnWindowActivated(object sender, EventArgs e)
+        {
+            if (!_ready || (DateTime.Now - _lastHdrCheck).TotalSeconds < 5) return;
+            _lastHdrCheck = DateTime.Now;
+            var items = _items.Where(x => x.Hdr == HdrState.Installed).ToList();
+            if (items.Count == 0) return;
+            var results = await Task.Run(() => items.Select(x => { try { return (x, HdrInstaller.Verify(x.Game)); } catch { return (x, x.HdrCheck); } }).ToList());
+            foreach (var (x, c) in results)
+            {
+                if (c == x.HdrCheck) continue;
+                x.HdrCheck = c; x.UpdateTexts();
+                if (c == HdrInstaller.Check.Active) Toast(Loc.F("ok_hdr_verified", x.Name));
+                else if (c == HdrInstaller.Check.NoSignal || c == HdrInstaller.Check.NotLoaded) Toast(x.Name + ": " + Loc.T(c == HdrInstaller.Check.NoSignal ? "hdr_check_nosignal" : "hdr_check_notloaded"), false, true);
             }
         }
 
@@ -548,6 +580,7 @@ namespace Lumis
             dlg.InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "\\Downloads";
             if (dlg.ShowDialog(this) != true) return;
             if (i.Mod == null) i.Mod = new HdrMod { Name = Path.GetFileNameWithoutExtension(dlg.FileName), Maintainer = "" };
+            if (!await AskKnownIssue(i)) return;
             await InstallHdr(i, dlg.FileName);
         }
 
@@ -583,12 +616,36 @@ namespace Lumis
 
         async void OnAddGame(object sender, RoutedEventArgs e)
         {
-            var dlg = new Microsoft.Win32.OpenFileDialog { Title = Loc.T("add_game_title"), Filter = Loc.T("add_game_filter") + "|*.exe", CheckFileExists = true };
+            // Shortcuts are allowed (desktop, a games folder, Steam/Epic/Store links) - Lumis finds the game behind them itself
+            var dlg = new Microsoft.Win32.OpenFileDialog { Title = Loc.T("add_game_title"), Filter = Loc.T("add_game_filter") + "|*.exe;*.lnk;*.url", CheckFileExists = true, DereferenceLinks = false };
             if (dlg.ShowDialog(this) != true) return;
+            await AddGameFrom(dlg.FileName, (sender as FrameworkElement)?.Tag as string == "hdr");
+        }
+
+        async Task AddGameFrom(string path, bool hdrPage)
+        {
             string exe;
-            try { exe = Path.GetFullPath(dlg.FileName); GameScanner.AddManual(exe); } catch (Exception ex) { Toast(Loc.Error(ex), true); return; }
+            try
+            {
+                exe = await Task.Run(() => GameScanner.ResolveGameFile(path));
+                GameScanner.AddManual(exe);
+            }
+            catch (Exception ex) { Toast(Loc.Error(ex), true); return; }
             await Rescan();
-            ShowAddedGame(exe, (sender as FrameworkElement)?.Tag as string == "hdr");
+            ShowAddedGame(exe, hdrPage);
+        }
+
+        // Drag a game's exe, shortcut or folder onto the window to add it
+        void OnDragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+        async void OnDrop(object sender, DragEventArgs e)
+        {
+            if (!(e.Data.GetData(DataFormats.FileDrop) is string[] files) || files.Length == 0) return;
+            bool hdrPage = PageHdr.Visibility == Visibility.Visible;
+            foreach (var f in files.Take(10)) await AddGameFrom(f, hdrPage);
         }
 
         /// <summary>Makes a game the user just added visible on the page they added it from.</summary>

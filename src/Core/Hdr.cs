@@ -260,6 +260,7 @@ namespace Lumis.Core
         {
             if (g.AntiCheat) return Loc.F("blk_anticheat", g.AntiCheatName);
             if (g.Online) return Loc.T("blk_online");
+            if (g.LockedStoreApp) return Loc.T("blk_store_locked");
             if (g.Api == "Vulkan" || g.Api == "OpenGL") return Loc.F("blk_hdr_api", g.Api);
             return "";
         }
@@ -356,6 +357,7 @@ namespace Lumis.Core
                 }
                 values["OVERLAY.TutorialProgress"] = "4";
                 Ini.Set(rsIni, values, true, m.Extra.Contains("ReShade.ini") ? null : m);
+                GameFixes.Apply(g, m);
                 Manifests.Write(g, "hdr", m);
             }
             catch
@@ -381,9 +383,42 @@ namespace Lumis.Core
             foreach (var rel in m.Replaced) { var b = Path.Combine(bak, rel); if (File.Exists(b)) File.Copy(b, Path.Combine(m.GameDir, rel), true); }
             Ini.Restore(m, "OptiScaler.ini");
             if (!m.Extra.Contains("ReShade.ini")) Ini.Restore(m, "ReShade.ini");
+            GameFixes.Undo(m);
             try { if (Directory.Exists(bak)) Directory.Delete(bak, true); } catch { }
             Manifests.Delete(g, "hdr");
             Log.Info(g.Name + ": HDR mod removed, original files restored.");
+        }
+
+        // ---------- Honest warnings before installing ----------
+        static readonly Regex ReAgsHdrGames = new Regex(@"(?i)^(resident evil|biohazard)\s*(2|3|7)\b");
+
+        /// <summary>Known cases where a mod from the list does not work on this PC. "" = nothing known.</summary>
+        public static string KnownIssue(Game g, HdrMod mod)
+        {
+            // RE2 / RE3 / RE7 send HDR on AMD cards through AMD's own FreeSync 2 HDR; the RenoDX mod only handles the normal Windows HDR path
+            // (own test with Resident Evil 2 on an RX 9070 XT, December 2026, and github.com/clshortfuse/renodx/issues/513)
+            if (Hardware.Gpu.IsAmd && (ReAgsHdrGames.IsMatch(g.Name ?? "") || ReAgsHdrGames.IsMatch(mod?.Name ?? ""))) return Loc.T("hdr_issue_re_amd");
+            return "";
+        }
+
+        // ---------- Check after the game was started ----------
+        public enum Check { None, Pending, Active, NoSignal, NotLoaded }
+
+        static readonly Regex HdrSignal = new Regex(@"SetColorSpace1\(ColorSpace = (10|12)\)|ChangeColorSpace\(Updated runtime\)|resize_buffer\(Color Space: OK\)|colorspace: (hdr10_st2084|extended_srgb_linear|hdr10_hlg)", RegexOptions.IgnoreCase);
+
+        /// <summary>Reads ReShade's log from the last game start: was RenoDX loaded, and did the game really switch to HDR?</summary>
+        public static Check Verify(Game g)
+        {
+            var m = Manifests.Read(g, "hdr");
+            if (m == null) return Check.None;
+            var log = Path.Combine(g.GameDir, "ReShade.log");
+            DateTime.TryParse(m.Installed, out var installed);
+            if (!File.Exists(log) || File.GetLastWriteTime(log) < installed) return Check.Pending;
+            string text;
+            try { using (var fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var r = new StreamReader(fs)) text = r.ReadToEnd(); }
+            catch { return Check.Pending; }
+            if (text.IndexOf("Registered add-on \"RenoDX\"", StringComparison.OrdinalIgnoreCase) < 0) return Check.NotLoaded;
+            return HdrSignal.IsMatch(text) ? Check.Active : Check.NoSignal;
         }
 
         /// <summary>After OptiScaler was added or removed: move ReShade so it keeps loading.</summary>
@@ -414,6 +449,51 @@ namespace Lumis.Core
                 m.IniBefore = m.IniBefore.Where(kv => !kv.Key.StartsWith("OptiScaler.ini|", StringComparison.OrdinalIgnoreCase)).ToDictionary(kv => kv.Key, kv => kv.Value);
                 Manifests.Write(g, "hdr", m);
                 Log.Info(g.Name + ": ReShade now loads directly as " + name + ".");
+            }
+        }
+    }
+
+    /// <summary>Known game problems with ReShade that have a simple fix. Everything is undone when the HDR mod is removed.</summary>
+    public static class GameFixes
+    {
+        class Fix { public Regex Exe; public string File; public string Key; }
+
+        static readonly Fix[] All =
+        {
+            // Black Myth: Wukong crashes as soon as ReShade hooks the input while the game's built-in web browser (CEF) is loaded.
+            // Without chrome_elf.dll the game simply skips the browser ("Failed to get CEF3 DLL handle") and runs normally.
+            new Fix { Exe = new Regex(@"(?i)^b1-Win64-Shipping\.exe$"), File = @"Engine\Binaries\ThirdParty\CEF3\Win64\chrome_elf.dll", Key = "fix_wukong_cef" },
+        };
+
+        /// <summary>Texts (current language) of the fixes that apply to this game.</summary>
+        public static List<string> For(Game g) => All.Where(f => f.Exe.IsMatch(g.ExeName ?? "")).Select(f => Loc.T(f.Key)).ToList();
+
+        public static void Apply(Game g, InstallManifest m)
+        {
+            foreach (var f in All.Where(x => x.Exe.IsMatch(g.ExeName ?? "")))
+            {
+                string file = null;
+                for (var d = g.GameDir; d != null && file == null; d = Path.GetDirectoryName(d))
+                {
+                    var c = Path.Combine(d, f.File);
+                    if (System.IO.File.Exists(c)) file = c;
+                    if (Path.GetPathRoot(d) == d) break;
+                }
+                if (file == null) continue;   // not there, or already switched off by someone else
+                var off = file + ".lumis-off";
+                if (System.IO.File.Exists(off)) System.IO.File.Delete(off);
+                System.IO.File.Move(file, off);
+                m.Renamed[file] = off;
+                Log.Info($"{g.Name}: game fix '{f.Key}' applied ({Path.GetFileName(file)} switched off).");
+            }
+        }
+
+        public static void Undo(InstallManifest m)
+        {
+            foreach (var kv in m.Renamed)
+            {
+                try { if (System.IO.File.Exists(kv.Value) && !System.IO.File.Exists(kv.Key)) System.IO.File.Move(kv.Value, kv.Key); }
+                catch (Exception ex) { Log.Warn("Undo game fix " + kv.Key + ": " + ex.Message); }
             }
         }
     }

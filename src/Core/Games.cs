@@ -29,6 +29,8 @@ namespace Lumis.Core
         public List<string> Inputs { get; set; } = new List<string>();   // DLSS, FSR 3.1, XeSS ...
         /// <summary>Added by hand, no upscaler file found and no upscaler traces inside the exe either.</summary>
         public bool ExeWithoutUpscaler { get; set; }
+        /// <summary>Old Microsoft Store app (UWP): Windows locks the folder and encrypts the exe - nothing can be added.</summary>
+        public bool LockedStoreApp { get; set; }
         public bool AntiCheat { get; set; }
         public string AntiCheatName { get; set; } = "";
         public bool Online { get; set; }
@@ -63,7 +65,9 @@ namespace Lumis.Core
         static readonly Regex AntiCheatMarks = new Regex(@"(?i)^(EasyAntiCheat|BattlEye|BEClient|BEService|EAAntiCheat|start_protected_game|PunkBuster|GameGuard|XIGNCODE|nProtect|mhyprot|AntiCheatExpert|ACE-|vgc|vgk|Vanguard|EOSAC|anticheat|Ricochet|randgrid|FairFight|nProtect|Wellbia|Denuvo Anti-Cheat|xhunter)");
         static readonly Regex OnlineGames = new Regex(@"(?i)call of duty|warzone|battlefield|fortnite|valorant|apex legends|pubg|rainbow six|destiny|overwatch|counter-strike|rocket league|the finals|marvel rivals|delta force|arc raiders|league of legends|dota|tarkov|hunt: showdown|naraka|ea sports|grand theft auto v|gta v|^cod\.exe$|war thunder|world of tanks|world of warships|warframe|path of exile|lost ark|new world|black desert|elden ring nightreign|helldivers|deadlock|xdefiant|splitgate|rust$|dayz|halo infinite|sea of thieves|genshin|honkai|zenless|wuthering waves");
         static readonly Regex ExeIgnore = new Regex(@"(?i)crash|report|launcher|unins|setup|redist|helper|handler|install|update|patcher|bootstrap|cefprocess|webhelper|dxsetup|vc_redist|touchup|activation|overlay|anticheat|beservice|^play|benchmark|config|editor|server|cleanup|dotnet|ue4prereq|ueprereq|quicksfv|easyanticheat");
-        static readonly Regex AppIgnore = new Regex(@"(?i)^(Steam|Epic Games Launcher|Epic Online Services|Ubisoft Connect|EA app|EA|Rockstar Games Launcher|Rockstar Games Social Club|GOG GALAXY|Battle\.net|Xbox|AMD |NVIDIA |MSI |Microsoft |Windows |Intel|Realtek|Logitech|Razer|Corsair|Discord|Spotify|Google|Mozilla|Opera|Brave|Python|Git|Node|Java|Visual Studio|7-Zip|WinRAR|VLC|OBS|Adobe|Zoom|Teams|Skype|Dropbox|OneDrive|iCloud|Wallpaper Engine|Playnite|Lumis|ReShade|OptiScaler)");
+        // Launchers and tools from the Windows uninstall list. Whole words only, so "EA SPORTS FC" or "SteamWorld" are not mistaken for "EA" or "Steam".
+        static readonly Regex AppIgnore = new Regex(@"(?i)^(Steam|Epic Games Launcher|Epic Online Services|Ubisoft Connect|EA app|EA|Origin|Rockstar Games Launcher|Rockstar Games Social Club|GOG GALAXY|Battle\.net|Xbox|Discord|Spotify|Python|Git|Node\.js|Java|7-Zip|WinRAR|VLC media player|OBS Studio|Zoom|Teams|Skype|Dropbox|OneDrive|iCloud|Wallpaper Engine|Playnite|Lumis|ReShade|OptiScaler|Opera|Opera GX|Brave)(\s*[\d.()x\-]*(bit)?)?$" +
+                                                       @"|^(AMD|NVIDIA|MSI|Microsoft|Windows|Intel|Realtek|Logitech|Razer|Corsair|Google|Mozilla|Python|Java|Git|Visual Studio|Adobe|Opera|Brave|VLC|OBS|Steam|Xbox|Rockstar Games|Ubisoft Connect|Battle\.net|Epic Games|EA app)\s");
 
         public static List<Game> Scan(IProgress<string> status = null)
         {
@@ -217,7 +221,8 @@ namespace Lumis.Core
                             using (var k = repo.OpenSubKey(pkg))
                             {
                                 var root = k?.GetValue("PackageRootFolder") as string;
-                                if (string.IsNullOrEmpty(root) || !File.Exists(Path.Combine(root, "MicrosoftGame.config"))) continue;   // only real games
+                                // only real games: new Xbox games have MicrosoftGame.config, older Store games (UWP) an xboxservices.config
+                                if (string.IsNullOrEmpty(root) || !(File.Exists(Path.Combine(root, "MicrosoftGame.config")) || File.Exists(Path.Combine(root, "xboxservices.config")))) continue;
                                 var (name, launch, logo) = ReadAppx(root, pkg.Split('_')[0]);
                                 Add(name, "Xbox", root, launch, null, false, "", logo);
                             }
@@ -387,7 +392,149 @@ namespace Lumis.Core
             if (s.Store == "PC" && !s.Manual && g.Engine.Length == 0 && g.Inputs.Count == 0 &&
                 !(SafeLen(exe) >= 100L * 1024 * 1024 && (g.Api == "DX12" || g.Api == "DX11" || g.Api == "Vulkan"))) return null;
             g.Writable = FileUtil.CanWrite(g.GameDir);
+            g.LockedStoreApp = !g.Writable && !readable && g.ExePath.IndexOf(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase) >= 0;
             return g;
+        }
+
+        // ---------- "Add game": exe, shortcut (.lnk / .url) or folder ----------
+        /// <summary>Finds the game's exe behind whatever the user picked or dropped: an exe, a shortcut from the desktop or a games folder, or a folder.</summary>
+        public static string ResolveGameFile(string path)
+        {
+            path = Path.GetFullPath(path);
+            var ext = Path.GetExtension(path).ToLowerInvariant();
+            if (Directory.Exists(path)) return PickExe(path) ?? throw new UserException("err_shortcut_unknown");
+            if (ext == ".exe") return path;
+            if (ext == ".url")
+            {
+                var url = File.ReadAllLines(path).Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("URL=", StringComparison.OrdinalIgnoreCase))?.Substring(4) ?? "";
+                var dir = DirFromLaunchUrl(url);
+                if (dir != null) { var exe = PickExe(dir); if (exe != null) return exe; }
+                throw new UserException("err_shortcut_unknown");
+            }
+            if (ext == ".lnk")
+            {
+                var target = ShellLinkTarget(path);
+                if (!string.IsNullOrEmpty(target))
+                {
+                    if (target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(target) && !ExeIgnore.IsMatch(Path.GetFileName(target))) return target;
+                    var d = Directory.Exists(target) ? target : Path.GetDirectoryName(target);
+                    var exe = d != null && Directory.Exists(d) ? PickExe(d) : null;
+                    if (exe != null) return exe;
+                }
+                // Store / Xbox shortcuts point to an app, not a file. The package name is stored inside the shortcut
+                // ("XboxGames.<package>_<app>" for Xbox app games, the full package name for older Store apps).
+                var raw = File.ReadAllBytes(path);
+                var text = System.Text.Encoding.Unicode.GetString(raw) + "\n" + System.Text.Encoding.Unicode.GetString(raw, 1, raw.Length - 1) + "\n" + System.Text.Encoding.Default.GetString(raw);
+                var packages = new List<string>();
+                foreach (Match m in Regex.Matches(text, @"XboxGames\.([A-Za-z0-9.\-]{3,})_")) packages.Add(m.Groups[1].Value);
+                foreach (Match m in Regex.Matches(text, @"([A-Za-z0-9.\-]{3,})_[0-9.]+_(x64|x86|arm64|neutral)_[A-Za-z0-9~]*_[a-z0-9]{13}")) packages.Add(m.Groups[1].Value);
+                foreach (var pkg in packages.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    var root = PackageRoot(pkg);
+                    if (root != null) { var exe = PickExe(root); if (exe != null) return exe; }
+                }
+                // Otherwise a folder named inside the shortcut (e.g. its icon in the game's Content folder) - only if it really exists
+                foreach (Match m in Regex.Matches(text, @"[A-Za-z]:\\[^\x00-\x1f""<>|?*]{3,260}"))
+                {
+                    var p = m.Value.TrimEnd();
+                    var dir = Directory.Exists(p) ? p : File.Exists(p) ? Path.GetDirectoryName(p) : null;
+                    if (dir == null || Path.GetPathRoot(dir) == dir) continue;
+                    if (Path.GetFileName(dir).Equals("icon", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(dir).Equals("Resources", StringComparison.OrdinalIgnoreCase)) dir = Path.GetDirectoryName(dir);
+                    var exe = PickExe(dir); if (exe != null) return exe;
+                }
+                throw new UserException("err_shortcut_unknown");
+            }
+            throw new UserException("err_shortcut_unknown");
+        }
+
+        /// <summary>Install folder of a Store / Xbox package registered for this user (by package name, e.g. "F024294D.GAMEResidentEvil2biohazard2").</summary>
+        static string PackageRoot(string packageName)
+        {
+            try
+            {
+                using (var repo = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages"))
+                {
+                    if (repo == null) return null;
+                    var keys = repo.GetSubKeyNames().Where(k => k.StartsWith(packageName + "_", StringComparison.OrdinalIgnoreCase))
+                                   .OrderByDescending(k => k.IndexOf("_x64_", StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+                    foreach (var key in keys)
+                        using (var k = repo.OpenSubKey(key))
+                        {
+                            var root = k?.GetValue("PackageRootFolder") as string;
+                            if (!string.IsNullOrEmpty(root) && Directory.Exists(root)) return root;
+                        }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>The main exe of a game folder, chosen the same way as for games found automatically.</summary>
+        static string PickExe(string dir)
+        {
+            try { return Inspect(new GameSource { Name = Path.GetFileName(dir), Store = "Manual", Dir = dir })?.ExePath; } catch { return null; }
+        }
+
+        /// <summary>steam://rungameid/123 or an Epic launcher link -> the game's install folder.</summary>
+        static string DirFromLaunchUrl(string url)
+        {
+            var sm = Regex.Match(url, @"(?i)^steam://(rungameid|run|launch)/(\d+)");
+            if (sm.Success)
+            {
+                var steam = (Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam")?.GetValue("SteamPath") as string ?? "").Replace('/', '\\');
+                if (steam.Length == 0) return null;
+                var libs = new List<string> { steam };
+                var vdf = Path.Combine(steam, @"steamapps\libraryfolders.vdf");
+                if (File.Exists(vdf)) foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\"")) libs.Add(m.Groups[1].Value.Replace(@"\\", @"\"));
+                foreach (var lib in libs)
+                {
+                    var acf = Path.Combine(lib, "steamapps", "appmanifest_" + sm.Groups[2].Value + ".acf");
+                    if (!File.Exists(acf)) continue;
+                    var idir = Regex.Match(File.ReadAllText(acf), "\"installdir\"\\s+\"([^\"]+)\"").Groups[1].Value;
+                    var d = Path.Combine(lib, "steamapps", "common", idir);
+                    if (idir.Length > 0 && Directory.Exists(d)) return d;
+                }
+                return null;
+            }
+            var em = Regex.Match(url, @"(?i)^com\.epicgames\.launcher://apps/([^?]+)");
+            if (em.Success)
+            {
+                var app = Uri.UnescapeDataString(em.Groups[1].Value).Split(':').Last();
+                var man = @"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests";
+                if (!Directory.Exists(man)) return null;
+                foreach (var f in Directory.GetFiles(man, "*.item"))
+                {
+                    var j = Json.ParseAny(File.ReadAllText(f));
+                    if (string.Equals(Json.Str(j, "AppName"), app, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var d = Json.Str(j, "InstallLocation");
+                        if (!string.IsNullOrEmpty(d) && Directory.Exists(d)) return d;
+                    }
+                }
+            }
+            return null;
+        }
+
+        static string ShellLinkTarget(string lnk)
+        {
+            try
+            {
+                var link = (IShellLinkW)new ShellLinkCoClass();
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(lnk, 0);
+                var sb = new System.Text.StringBuilder(1024);
+                link.GetPath(sb, sb.Capacity, IntPtr.Zero, 0);
+                return sb.ToString();
+            }
+            catch { return ""; }
+        }
+
+        [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.Guid("00021401-0000-0000-C000-000000000046")]
+        class ShellLinkCoClass { }
+
+        [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown), System.Runtime.InteropServices.Guid("000214F9-0000-0000-C000-000000000046")]
+        interface IShellLinkW
+        {
+            void GetPath([System.Runtime.InteropServices.Out, System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] System.Text.StringBuilder pszFile, int cch, IntPtr pfd, int fFlags);
         }
 
         static long SafeLen(string f) { try { return new FileInfo(f).Length; } catch { return 0; } }

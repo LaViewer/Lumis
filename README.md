@@ -13,6 +13,8 @@ Unofficial community tool · Windows 10 / 11 · 19 languages</p>
 - **RDNA 3 / RDNA 2** (RX 7000 / 6000): FSR 4 through AMD's INT8 model (RDNA 3 needs AMD Software 26.6.2 or newer).
 - **Every other GPU** (NVIDIA, Intel, older AMD): FSR 3.1 or XeSS, plus an experimental INT8 switch.
 - Optional FSR frame generation in DirectX 12 games, update all games with one button, and a clear status per game (installed, update available, already installed by another tool, game already has FSR 4, …).
+- **A game is missing?** Click **Add game** and pick the game's .exe – or simply a shortcut from your desktop or games folder (Steam, Epic and Xbox app shortcuts work too). You can also drag the shortcut onto the Lumis window.
+- Old Microsoft Store versions (UWP apps from before the Xbox app) are shown but blocked: Windows locks their folder and encrypts the game file, so no tool can add anything there.
 
 **HDR tab** – installs [RenoDX](https://github.com/clshortfuse/renodx) HDR mods together with ReShade (add-on version).
 - Reads the official RenoDX mod list and matches it to your games.
@@ -20,6 +22,9 @@ Unofficial community tool · Windows 10 / 11 · 19 languages</p>
 - Writes your display's brightness (peak / game / menu nits) into the mod as starting values.
 - Works together with OptiScaler in the same game (ReShade is then loaded by OptiScaler).
 - Shows whether a game already has native HDR (data from [PCGamingWiki](https://www.pcgamingwiki.com)), so you know when a mod is not needed.
+- Warns honestly before installing when a mod is known not to work on your PC (for example the Resident Evil 2 / 3 / 7 mod on AMD cards).
+- Checks after you played: the game card shows whether HDR was really active at the last start, or whether the mod was not loaded.
+- Applies known game fixes automatically (for example Black Myth: Wukong's built-in web browser, which crashes the game together with ReShade) and undoes them on **Remove**.
 
 **Safety**
 - Every replaced file is backed up; **Remove** restores the game folder exactly as it was.

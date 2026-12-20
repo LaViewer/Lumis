@@ -6,7 +6,8 @@
         Title="Lumis" Width="1380" Height="880" MinWidth="1080" MinHeight="680"
         WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
         Background="{StaticResource B.Bg}" FontFamily="{StaticResource F.Ui}" Foreground="{StaticResource B.Text}"
-        TextOptions.TextFormattingMode="Ideal" UseLayoutRounding="True" SnapsToDevicePixels="True">
+        TextOptions.TextFormattingMode="Ideal" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
 
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="44" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
@@ -293,7 +294,7 @@
                         <Button DockPanel.Dock="Right" Style="{StaticResource BtnSecondary}" Click="OnRescan" Margin="10,0,0,0">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" FontFamily="{StaticResource F.Icon}" Margin="0,1,8,0"/><TextBlock Text="{l:T btn_rescan}"/></StackPanel>
                         </Button>
-                        <Button DockPanel.Dock="Right" Style="{StaticResource BtnSecondary}" Click="OnAddGame">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource BtnSecondary}" Click="OnAddGame" ToolTip="{l:T add_game_tip}">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE710;" FontFamily="{StaticResource F.Icon}" Margin="0,1,8,0"/><TextBlock Text="{l:T btn_add_game}"/></StackPanel>
                         </Button>
                     </DockPanel>
@@ -378,7 +379,7 @@
                         <Button DockPanel.Dock="Right" Style="{StaticResource BtnSecondary}" Click="OnOpenRenoList" Margin="10,0,0,0">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE774;" FontFamily="{StaticResource F.Icon}" Margin="0,1,8,0"/><TextBlock Text="{l:T btn_renodx_list}"/></StackPanel>
                         </Button>
-                        <Button DockPanel.Dock="Right" Style="{StaticResource BtnSecondary}" Click="OnAddGame" Tag="hdr">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource BtnSecondary}" Click="OnAddGame" Tag="hdr" ToolTip="{l:T add_game_tip}">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE710;" FontFamily="{StaticResource F.Icon}" Margin="0,1,8,0"/><TextBlock Text="{l:T btn_add_game}"/></StackPanel>
                         </Button>
                     </DockPanel>
